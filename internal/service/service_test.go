@@ -177,6 +177,65 @@ func TestMigrationRollbackOnTargetConflict(t *testing.T) {
 	}
 }
 
+func TestScheduleRotationDoesNotMovePosition(t *testing.T) {
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	svc, clk, st := setupService(t, start)
+	createFreezerAndPositions(t, svc)
+
+	batch, _ := svc.CreateBatch("batch-1", "杉木", "-80°C", 100)
+	if err := svc.PlaceBatch(batch.ID, "pos1"); err != nil {
+		t.Fatalf("place: %v", err)
+	}
+	if _, err := svc.AddViabilityTest(batch.ID, 10, 8, 2, 92.5, ""); err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	beforeSource, _ := st.GetStoragePosition("pos1")
+	beforeTarget, _ := st.GetStoragePosition("pos2")
+
+	// 排期只记录任务：批次仍留在原储位，原储位占用不释放，目标储位不占用。
+	plannedAt := start.Add(2 * time.Hour)
+	rp, err := svc.CreateRotationPlan(batch.ID, "pos2", plannedAt)
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	if rp.Status != domain.RotationStatusPending {
+		t.Fatalf("plan status = %v, want pending", rp.Status)
+	}
+	b, _ := svc.GetBatch(batch.ID)
+	if b.Status != domain.BatchStatusRotationScheduled {
+		t.Fatalf("batch status = %v, want rotation_scheduled", b.Status)
+	}
+	if b.StorageID != "pos1" {
+		t.Fatalf("after schedule storage = %s, want pos1 (must not move to target)", b.StorageID)
+	}
+	source, _ := st.GetStoragePosition("pos1")
+	target, _ := st.GetStoragePosition("pos2")
+	if source.Used != beforeSource.Used {
+		t.Fatalf("source used changed by schedule: %d -> %d", beforeSource.Used, source.Used)
+	}
+	if target.Used != beforeTarget.Used {
+		t.Fatalf("target used changed by schedule: %d -> %d", beforeTarget.Used, target.Used)
+	}
+
+	// 到达计划时间执行迁移后才真正切换位置，并原子释放原储位、占用目标储位。
+	clk.Advance(2 * time.Hour)
+	if err := svc.ExecuteRotationPlan(rp.ID); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	b, _ = svc.GetBatch(batch.ID)
+	if b.Status != domain.BatchStatusStored || b.StorageID != "pos2" {
+		t.Fatalf("after migration status=%v storage=%s, want stored/pos2", b.Status, b.StorageID)
+	}
+	source, _ = st.GetStoragePosition("pos1")
+	target, _ = st.GetStoragePosition("pos2")
+	if source.Used != 0 {
+		t.Fatalf("source used after migration = %d, want 0", source.Used)
+	}
+	if target.Used != 92 {
+		t.Fatalf("target used after migration = %d, want 92", target.Used)
+	}
+}
+
 func TestInventoryConstraintAndRetentionConsistency(t *testing.T) {
 	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	svc, _, _ := setupService(t, start)

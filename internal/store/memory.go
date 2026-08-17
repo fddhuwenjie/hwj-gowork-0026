@@ -310,8 +310,10 @@ func (m *MemoryStore) ScheduleRotation(rp domain.RotationPlan, now time.Time) er
 		return domain.ErrConflict
 	}
 
+	// 排期只记录任务并校验可行性：批次位置不变，原储位释放与目标储位占用
+	// 在执行迁移时原子完成。提前切换 StorageID 会导致详情立刻显示目标储位、
+	// 原储位却仍占用，且执行时因 StorageID 已等于目标而前置状态不满足。
 	b.Status = domain.BatchStatusRotationScheduled
-	b.StorageID = rp.TargetStorageID
 	b.UpdatedAt = now
 	m.plans[rp.ID] = rp
 	m.batches[b.ID] = b
