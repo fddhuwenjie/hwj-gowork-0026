@@ -250,14 +250,17 @@ func (s *Service) ListRiskItems() ([]domain.RiskItem, error) {
 	}
 	now := s.clock.Now()
 	var items []domain.RiskItem
+	var historyWindow []domain.ViabilityTest
 	for _, b := range batches {
 		if b.Status != domain.BatchStatusStored && b.Status != domain.BatchStatusRotationScheduled {
 			continue
 		}
-		tests, err := s.store.ListViabilityTestsByBatch(b.ID)
+		currentTests, err := s.store.ListViabilityTestsByBatch(b.ID)
 		if err != nil {
 			return nil, err
 		}
+		historyWindow = append(historyWindow, currentTests...)
+		tests := historyWindow
 		item := domain.RiskItem{BatchID: b.ID, Species: b.Species}
 		if pos, err := s.store.GetStoragePosition(b.StorageID); err == nil {
 			if f, err := s.store.GetFreezer(pos.FreezerID); err == nil {
