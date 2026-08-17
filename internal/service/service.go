@@ -291,11 +291,11 @@ func (s *Service) ListRiskItems() ([]domain.RiskItem, error) {
 
 	trendOrder := map[string]int{"declining": 0, "stable": 1, "unknown": 2}
 	sort.SliceStable(items, func(i, j int) bool {
-		if trendOrder[items[i].Trend] != trendOrder[items[j].Trend] {
-			return trendOrder[items[i].Trend] < trendOrder[items[j].Trend]
-		}
 		if !items[i].NextReviewAt.Equal(items[j].NextReviewAt) {
 			return items[i].NextReviewAt.Before(items[j].NextReviewAt)
+		}
+		if trendOrder[items[i].Trend] != trendOrder[items[j].Trend] {
+			return trendOrder[items[i].Trend] < trendOrder[items[j].Trend]
 		}
 		return items[i].BatchID < items[j].BatchID
 	})
