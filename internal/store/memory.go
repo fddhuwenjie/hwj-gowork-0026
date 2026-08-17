@@ -311,6 +311,7 @@ func (m *MemoryStore) ScheduleRotation(rp domain.RotationPlan, now time.Time) er
 	}
 
 	b.Status = domain.BatchStatusRotationScheduled
+	b.StorageID = rp.TargetStorageID
 	b.UpdatedAt = now
 	m.plans[rp.ID] = rp
 	m.batches[b.ID] = b
