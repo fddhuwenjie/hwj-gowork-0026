@@ -332,7 +332,8 @@ func (m *MemoryStore) ExecuteRotation(planID string, now time.Time) error {
 	if !ok {
 		return domain.ErrNotFound
 	}
-	if now.Before(b.UpdatedAt) {
+	// 计划时间之前不得推进任何迁移状态；到达计划时刻（now >= PlannedAt）后方可执行。
+	if now.Before(rp.PlannedAt) {
 		return domain.ErrPreconditionFailed
 	}
 	if b.Status != domain.BatchStatusRotationScheduled || b.StorageID == "" || b.StorageID == rp.TargetStorageID {

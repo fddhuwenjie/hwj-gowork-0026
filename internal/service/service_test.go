@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -330,6 +331,69 @@ func TestExecutionCapacityConflictLeavesRotationStateUnchanged(t *testing.T) {
 	if afterBatch.Status != domain.BatchStatusRotationScheduled || afterBatch.StorageID != "source" ||
 		afterPlan.Status != domain.RotationStatusPending || source.Used != 100 || target.Used != 60 {
 		t.Fatalf("failed execution changed state: batch=%+v plan=%+v source=%+v target=%+v", afterBatch, afterPlan, source, target)
+	}
+}
+
+// TestExecuteRotationRejectsBeforePlannedTime reproduces the reported bug where
+// a rotation plan scheduled hours ahead could be executed after only minutes,
+// completing the migration before the planned time. The plan time must gate
+// execution; nothing may advance until now >= PlannedAt.
+func TestExecuteRotationRejectsBeforePlannedTime(t *testing.T) {
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	svc, clk, _ := setupService(t, start)
+	createFreezerAndPositions(t, svc)
+
+	batch, _ := svc.CreateBatch("batch-1", "杉木", "-80°C", 100)
+	if err := svc.PlaceBatch(batch.ID, "pos1"); err != nil {
+		t.Fatalf("place batch: %v", err)
+	}
+
+	// 计划时刻为 2 小时之后
+	plannedAt := start.Add(2 * time.Hour)
+	rp, err := svc.CreateRotationPlan(batch.ID, "pos2", plannedAt)
+	if err != nil {
+		t.Fatalf("create rotation plan: %v", err)
+	}
+
+	// 仅过半小时即尝试执行：必须被拒绝，且不推进任何状态
+	clk.Advance(30 * time.Minute)
+	if err := svc.ExecuteRotationPlan(rp.ID); !errors.Is(err, domain.ErrPreconditionFailed) {
+		t.Fatalf("execute before planned time: err = %v, want ErrPreconditionFailed", err)
+	}
+	b, _ := svc.GetBatch(batch.ID)
+	if b.Status != domain.BatchStatusRotationScheduled || b.StorageID != "pos1" {
+		t.Fatalf("state advanced before planned time: status=%v storage=%s", b.Status, b.StorageID)
+	}
+	pos1, _ := svc.store.GetStoragePosition("pos1")
+	pos2, _ := svc.store.GetStoragePosition("pos2")
+	if pos1.Used != 100 || pos2.Used != 0 {
+		t.Fatalf("positions changed before planned time: pos1=%d pos2=%d", pos1.Used, pos2.Used)
+	}
+	rpAfter, _ := svc.store.GetRotationPlan(rp.ID)
+	if rpAfter.Status != domain.RotationStatusPending || rpAfter.CompletedAt != nil {
+		t.Fatalf("plan advanced before planned time: status=%v completedAt=%v", rpAfter.Status, rpAfter.CompletedAt)
+	}
+
+	// 到达计划时刻后执行应正常成功
+	clk.Advance(90 * time.Minute) // now = start + 2h == plannedAt
+	if err := svc.ExecuteRotationPlan(rp.ID); err != nil {
+		t.Fatalf("execute at planned time: %v", err)
+	}
+	b, _ = svc.GetBatch(batch.ID)
+	if b.Status != domain.BatchStatusStored || b.StorageID != "pos2" {
+		t.Fatalf("after migration status=%v storage=%s", b.Status, b.StorageID)
+	}
+	pos1, _ = svc.store.GetStoragePosition("pos1")
+	pos2, _ = svc.store.GetStoragePosition("pos2")
+	if pos1.Used != 0 || pos2.Used != 100 {
+		t.Fatalf("positions after migration: pos1=%d pos2=%d", pos1.Used, pos2.Used)
+	}
+	rpAfter, _ = svc.store.GetRotationPlan(rp.ID)
+	if rpAfter.Status != domain.RotationStatusCompleted || rpAfter.CompletedAt == nil {
+		t.Fatalf("plan not completed: status=%v completedAt=%v", rpAfter.Status, rpAfter.CompletedAt)
+	}
+	if rpAfter.CompletedAt.Before(plannedAt) {
+		t.Fatalf("completion time %v before planned time %v", *rpAfter.CompletedAt, plannedAt)
 	}
 }
 
