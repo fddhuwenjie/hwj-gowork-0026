@@ -302,11 +302,7 @@ func (m *MemoryStore) ScheduleRotation(rp domain.RotationPlan, now time.Time) er
 	if !ok {
 		return domain.ErrNotFound
 	}
-	source, ok := m.positions[b.StorageID]
-	if !ok {
-		return domain.ErrNotFound
-	}
-	f, ok := m.freezers[source.FreezerID]
+	f, ok := m.freezers[p.FreezerID]
 	if !ok {
 		return domain.ErrNotFound
 	}
