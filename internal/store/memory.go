@@ -325,12 +325,15 @@ func (m *MemoryStore) ExecuteRotation(planID string, now time.Time) error {
 	if !ok {
 		return domain.ErrNotFound
 	}
-	if rp.Status != domain.RotationStatusPending || now.Before(rp.PlannedAt) {
+	if rp.Status != domain.RotationStatusPending {
 		return domain.ErrPreconditionFailed
 	}
 	b, ok := m.batches[rp.BatchID]
 	if !ok {
 		return domain.ErrNotFound
+	}
+	if now.Before(b.UpdatedAt) {
+		return domain.ErrPreconditionFailed
 	}
 	if b.Status != domain.BatchStatusRotationScheduled || b.StorageID == "" || b.StorageID == rp.TargetStorageID {
 		return domain.ErrPreconditionFailed
